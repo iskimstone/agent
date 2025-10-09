@@ -3,12 +3,19 @@ name: Tag and Release
 on:
   pull_request:
     types: [closed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag to use for the release'
+        required: true
+
 
 jobs:
   tag-and-release:
     if: |
-     github.event.pull_request.merged == true &&
-     startsWith(github.event.pull_request.title, 'build: bump Agentic-Lybic to')
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.title, 'build: bump Agentic-Lybic to'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -23,7 +30,11 @@ jobs:
       - name: Extract tag name
         id: extract_tag
         run: |
-          TAG_NAME=$(echo "${{ github.event.pull_request.title }}" | sed 's/build: bump Agentic-Lybic to //')
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG_NAME="${{ github.event.inputs.tag }}"
+          else
+            TAG_NAME=$(echo "${{ github.event.pull_request.title }}" | sed 's/build: bump Agentic-Lybic to //')
+          fi
           echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
 
       - name: Configure Git user
@@ -43,41 +54,6 @@ jobs:
           gh release create ${{ steps.extract_tag.outputs.tag_name }} \
             --title "Release ${{ steps.extract_tag.outputs.tag_name }}" \
             --notes-file "CHANGELOGS/${{ steps.extract_tag.outputs.tag_name }}-release.md"
-
-  publish-to-pypi:
-    name: Publish Python Package to PyPI
-    needs: tag-and-release
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/lybic
-    permissions:
-      id-token: write # Required for trusted publishing with OIDC
-
-    steps:
-    - name: Checkout repository
-      uses: actions/checkout@v5
-
-    - name: Set up Python
-      uses: actions/setup-python@v6
-      with:
-        python-version: '3.x'
-
-    - name: Install dependencies
-      run: |
-        make install-uv
-        make create-venv
-
-    - name: Build package
-      run: |
-        source .venv/bin/activate
-        make build
-
-    - name: Publish package to PyPI
-      env:
-        UV_PUBLISH_USERNAME: __token__
-        UV_PUBLISH_PASSWORD: ${{ secrets.LYBIC_PYPI_KEY }}
-      run: make publish
 
   build-and-push-docker:
     name: Build and Push Docker Image
